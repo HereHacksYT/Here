@@ -8,11 +8,12 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04  # Ubuntu 24.04 yerine 22.04'e sabitlemek daha güvenli
+    runs-on: ubuntu-22.04
 
     env:
       THEOS: ${{ github.workspace }}/theos
       THEOS_MAKE_PATH: ${{ github.workspace }}/theos/makefiles
+      CI: 1  # install-theos betiğinin etkileşimli sormasını engeller
 
     steps:
       - name: Checkout repository
@@ -33,25 +34,17 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/theos
-          key: theos-${{ runner.os }}-v1
+          key: theos-${{ runner.os }}-v2
 
-      - name: Setup Theos
+      - name: Setup Theos via official installer
         if: steps.cache-theos.outputs.cache-hit != 'true'
         run: |
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
-          # Theos'un Linux toolchain'ini indir ve kur
-          curl -LO https://github.com/theos/toolchain/releases/latest/download/linux-x86_64.tar.xz
-          tar -xJf linux-x86_64.tar.xz -C "$THEOS/toolchain/linux/iphone"
-          rm linux-x86_64.tar.xz
-
-      - name: Setup iOS SDKs
-        if: steps.cache-theos.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$THEOS/sdks"
-          git clone --depth 1 https://github.com/theos/sdks.git "$THEOS/sdks-tmp"
-          mv "$THEOS/sdks-tmp"/*.sdk "$THEOS/sdks/" 2>/dev/null || true
-          rm -rf "$THEOS/sdks-tmp"
-          ls "$THEOS/sdks"
+          # Resmi install-theos betiğini çalıştır (roothide çatalı önerilir)
+          CI=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)"
+          # Betik Theos'u ~/theos'a kurar; bizim THEOS yolumuzla eşleştir
+          if [ ! -d "$THEOS" ] && [ -d "$HOME/theos" ]; then
+            mv "$HOME/theos" "$THEOS"
+          fi
 
       - name: Add Theos to PATH
         run: echo "$THEOS/bin" >> "$GITHUB_PATH"
@@ -99,7 +92,6 @@ jobs:
         working-directory: ${{ steps.locate.outputs.makefile_dir }}
         run: |
           make clean || true
-          # rootful varsayılan olduğu için THEOS_PACKAGE_SCHEME parametresi kaldırıldı
           make package FINAL_PACKAGE=1 DEBUG=0
 
       - name: Save rootful package

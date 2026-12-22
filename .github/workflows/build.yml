@@ -18,15 +18,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-    - name: Install dependencies
-  run: |
-    sudo apt-get update
-    sudo apt-get install -y --no-install-recommends \
-      make git perl clang build-essential pkg-config \
-      libxml2-dev libssl-dev libcurl4-openssl-dev \
-      libplist-dev libpng-dev zlib1g-dev \
-      fakeroot dpkg-dev zip unzip xz-utils \
-      ca-certificates curl file
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make git perl clang build-essential pkg-config \
+            libxml2-dev libssl-dev libcurl4-openssl-dev \
+            libplist-dev libpng-dev zlib1g-dev \
+            fakeroot dpkg-dev zip unzip xz-utils \
+            ca-certificates curl file
 
       - name: Cache Theos
         id: cache-theos

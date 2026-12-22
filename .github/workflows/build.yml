@@ -13,7 +13,7 @@ jobs:
     env:
       THEOS: ${{ github.workspace }}/theos
       THEOS_MAKE_PATH: ${{ github.workspace }}/theos/makefiles
-      CI: 1  # install-theos betiğinin etkileşimli sormasını engeller
+      CI: 1
 
     steps:
       - name: Checkout repository
@@ -39,9 +39,7 @@ jobs:
       - name: Setup Theos via official installer
         if: steps.cache-theos.outputs.cache-hit != 'true'
         run: |
-          # Resmi install-theos betiğini çalıştır (roothide çatalı önerilir)
           CI=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)"
-          # Betik Theos'u ~/theos'a kurar; bizim THEOS yolumuzla eşleştir
           if [ ! -d "$THEOS" ] && [ -d "$HOME/theos" ]; then
             mv "$HOME/theos" "$THEOS"
           fi
@@ -65,6 +63,18 @@ jobs:
             unzip -o "$z" -d .
           done
 
+      - name: Patch HerePrefsController.m
+        run: |
+          FILE=$(find . -name "HerePrefsController.m" -not -path './theos/*' -not -path './.git/*' | head -1)
+          if [ -n "$FILE" ]; then
+            echo "Patching: $FILE"
+            perl -i -pe 's/\[s setValues:values titles:values\];/[s setValues:values]; [s setTitles:values];/g' "$FILE"
+            echo "--- İlgili satırlar ---"
+            grep -n "setValues\|setTitles" "$FILE" || true
+          else
+            echo "HerePrefsController.m bulunamadı, patch atlanıyor."
+          fi
+
       - name: Locate Makefile
         id: locate
         run: |
@@ -74,15 +84,12 @@ jobs:
             exit 1
           fi
           echo "Bulunan Makefile: $MF"
-          echo "--- Makefile içeriği ---"
-          cat "$MF"
-          echo "--- son ---"
           if [ ! -s "$MF" ]; then
-            echo "::error::Makefile boş (0 byte). Claude çıktısı yarım kalmış olabilir."
+            echo "::error::Makefile boş."
             exit 1
           fi
           if ! grep -q "makefiles/common.mk" "$MF"; then
-            echo "::error::Makefile Theos include satırını içermiyor (yarım/bozuk olabilir)."
+            echo "::error::Makefile Theos include satırını içermiyor."
             exit 1
           fi
           DIR=$(dirname "$MF")

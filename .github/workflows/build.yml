@@ -1,0 +1,95 @@
+name: Build Here
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    env:
+      THEOS: ${{ github.workspace }}/theos
+      THEOS_MAKE_PATH: ${{ github.workspace }}/theos/makefiles
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make git perl clang build-essential pkg-config \
+            libxml2 libxml2-dev libssl-dev libcurl4-openssl-dev \
+            libplist-dev libpng-dev zlib1g-dev \
+            fakeroot dpkg-dev zip unzip xz-utils \
+            ca-certificates curl file
+
+      - name: Cache Theos
+        id: cache-theos
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/theos
+          key: theos-${{ runner.os }}-v1
+
+      - name: Setup Theos
+        if: steps.cache-theos.outputs.cache-hit != 'true'
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+
+      - name: Setup iOS SDKs
+        if: steps.cache-theos.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$THEOS/sdks"
+          git clone --depth 1 https://github.com/theos/sdks.git "$THEOS/sdks-tmp"
+          mv "$THEOS/sdks-tmp"/*.sdk "$THEOS/sdks/" 2>/dev/null || true
+          rm -rf "$THEOS/sdks-tmp"
+          ls "$THEOS/sdks"
+
+      - name: Add Theos to PATH
+        run: echo "$THEOS/bin" >> "$GITHUB_PATH"
+
+      - name: Build rootful package
+        run: |
+          make clean || true
+          make package FINAL_PACKAGE=1 THEOS_PACKAGE_SCHEME=rootful DEBUG=0
+
+      - name: Save rootful package
+        run: |
+          mkdir -p output
+          shopt -s nullglob
+          for f in packages/*.deb; do
+            base=$(basename "$f" .deb)
+            cp "$f" "output/${base}-rootful.deb"
+          done
+
+      - name: Build rootless package
+        run: |
+          make clean || true
+          make package FINAL_PACKAGE=1 THEOS_PACKAGE_SCHEME=rootless DEBUG=0
+
+      - name: Save rootless package
+        run: |
+          shopt -s nullglob
+          for f in packages/*.deb; do
+            base=$(basename "$f" .deb)
+            cp "$f" "output/${base}-rootless.deb"
+          done
+
+      - name: Create debs zip
+        run: |
+          cd output
+          zip -9 ../Here-debs.zip *.deb
+          cd ..
+          ls -la Here-debs.zip
+
+      - name: Upload debs zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Here-debs
+          path: Here-debs.zip
+          if-no-files-found: error
+          retention-days: 30

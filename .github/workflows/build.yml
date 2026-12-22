@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04  # Ubuntu 24.04 yerine 22.04'e sabitlemek daha güvenli
 
     env:
       THEOS: ${{ github.workspace }}/theos
@@ -39,6 +39,10 @@ jobs:
         if: steps.cache-theos.outputs.cache-hit != 'true'
         run: |
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          # Theos'un Linux toolchain'ini indir ve kur
+          curl -LO https://github.com/theos/toolchain/releases/latest/download/linux-x86_64.tar.xz
+          tar -xJf linux-x86_64.tar.xz -C "$THEOS/toolchain/linux/iphone"
+          rm linux-x86_64.tar.xz
 
       - name: Setup iOS SDKs
         if: steps.cache-theos.outputs.cache-hit != 'true'
@@ -95,7 +99,8 @@ jobs:
         working-directory: ${{ steps.locate.outputs.makefile_dir }}
         run: |
           make clean || true
-          make package FINAL_PACKAGE=1 THEOS_PACKAGE_SCHEME=rootful DEBUG=0
+          # rootful varsayılan olduğu için THEOS_PACKAGE_SCHEME parametresi kaldırıldı
+          make package FINAL_PACKAGE=1 DEBUG=0
 
       - name: Save rootful package
         working-directory: ${{ steps.locate.outputs.makefile_dir }}

@@ -52,39 +52,86 @@ jobs:
       - name: Add Theos to PATH
         run: echo "$THEOS/bin" >> "$GITHUB_PATH"
 
+      - name: Debug repo layout
+        run: |
+          echo "=== Repo root ==="
+          ls -la
+          echo "=== Dosyalar (max 3 seviye) ==="
+          find . -maxdepth 3 -not -path './.git/*' -not -path './theos/*' | sort | head -150
+
+      - name: Extract source zip if present
+        run: |
+          shopt -s nullglob
+          for z in *.zip; do
+            if [[ "$z" == "Here-debs.zip" ]]; then continue; fi
+            echo "Extracting $z"
+            unzip -o "$z" -d .
+          done
+
+      - name: Locate Makefile
+        id: locate
+        run: |
+          MF=$(find . -maxdepth 3 -name Makefile -not -path './theos/*' -not -path './.git/*' | head -1)
+          if [ -z "$MF" ]; then
+            echo "::error::Makefile bulunamadı. Kaynak dosyalar repoda yok ya da zip açılmadı."
+            exit 1
+          fi
+          echo "Bulunan Makefile: $MF"
+          echo "--- Makefile içeriği ---"
+          cat "$MF"
+          echo "--- son ---"
+          if [ ! -s "$MF" ]; then
+            echo "::error::Makefile boş (0 byte). Claude çıktısı yarım kalmış olabilir."
+            exit 1
+          fi
+          if ! grep -q "makefiles/common.mk" "$MF"; then
+            echo "::error::Makefile Theos include satırını içermiyor (yarım/bozuk olabilir)."
+            exit 1
+          fi
+          DIR=$(dirname "$MF")
+          echo "makefile_dir=$DIR" >> "$GITHUB_OUTPUT"
+
       - name: Build rootful package
+        working-directory: ${{ steps.locate.outputs.makefile_dir }}
         run: |
           make clean || true
           make package FINAL_PACKAGE=1 THEOS_PACKAGE_SCHEME=rootful DEBUG=0
 
       - name: Save rootful package
+        working-directory: ${{ steps.locate.outputs.makefile_dir }}
         run: |
-          mkdir -p output
+          OUT="${{ github.workspace }}/output"
+          mkdir -p "$OUT"
           shopt -s nullglob
           for f in packages/*.deb; do
             base=$(basename "$f" .deb)
-            cp "$f" "output/${base}-rootful.deb"
+            cp "$f" "$OUT/${base}-rootful.deb"
           done
 
       - name: Build rootless package
+        working-directory: ${{ steps.locate.outputs.makefile_dir }}
         run: |
           make clean || true
           make package FINAL_PACKAGE=1 THEOS_PACKAGE_SCHEME=rootless DEBUG=0
 
       - name: Save rootless package
+        working-directory: ${{ steps.locate.outputs.makefile_dir }}
         run: |
+          OUT="${{ github.workspace }}/output"
+          mkdir -p "$OUT"
           shopt -s nullglob
           for f in packages/*.deb; do
             base=$(basename "$f" .deb)
-            cp "$f" "output/${base}-rootless.deb"
+            cp "$f" "$OUT/${base}-rootless.deb"
           done
 
       - name: Create debs zip
         run: |
-          cd output
-          zip -9 ../Here-debs.zip *.deb
-          cd ..
-          ls -la Here-debs.zip
+          OUT="${{ github.workspace }}/output"
+          ls -la "$OUT"
+          cd "$OUT"
+          zip -9 "${{ github.workspace }}/Here-debs.zip" *.deb
+          ls -la "${{ github.workspace }}/Here-debs.zip"
 
       - name: Upload debs zip
         uses: actions/upload-artifact@v4

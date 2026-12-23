@@ -1,146 +1,51 @@
 name: Build Here
-
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
-
-    env:
-      THEOS: ${{ github.workspace }}/theos
-      THEOS_MAKE_PATH: ${{ github.workspace }}/theos/makefiles
-      CI: 1
-
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Bağımlılıklar
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            make git perl clang build-essential pkg-config \
-            libxml2-dev libssl-dev libcurl4-openssl-dev \
-            libplist-dev libpng-dev zlib1g-dev \
-            fakeroot dpkg-dev zip unzip xz-utils \
-            ca-certificates curl file
+          sudo apt-get install -y clang make perl libxml2-dev libssl-dev libcurl4-openssl-dev \
+            fakeroot dpkg-dev zip unzip xz-utils git curl rsync
 
-      - name: Cache Theos
-        id: cache-theos
-        uses: actions/cache@v4
-        with:
-          path: ${{ github.workspace }}/theos
-          key: theos-${{ runner.os }}-v2
-
-      - name: Setup Theos via official installer
-        if: steps.cache-theos.outputs.cache-hit != 'true'
+      - name: Kaynak zip'i aç
         run: |
-          CI=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)"
-          if [ ! -d "$THEOS" ] && [ -d "$HOME/theos" ]; then
-            mv "$HOME/theos" "$THEOS"
-          fi
+          zipfile=$(ls Here-source*.zip | head -n 1)
+          unzip -o "$zipfile" -d src
+          test -f src/Makefile
 
-      - name: Add Theos to PATH
-        run: echo "$THEOS/bin" >> "$GITHUB_PATH"
-
-      - name: Debug repo layout
+      - name: Theos, toolchain, SDK
         run: |
-          echo "=== Repo root ==="
-          ls -la
-          echo "=== Dosyalar (max 3 seviye) ==="
-          find . -maxdepth 3 -not -path './.git/*' -not -path './theos/*' | sort | head -150
+          export THEOS="$RUNNER_TEMP/theos"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          git clone --recursive --depth=1 --shallow-submodules https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/toolchain"
+          curl -fL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz \
+            | tar -xJ -C "$THEOS/toolchain"
+          "$THEOS/bin/install-sdk" iPhoneOS16.5
 
-      - name: Extract source zip if present
+      - name: Rootless ve rootful derle
+        working-directory: src
         run: |
-          shopt -s nullglob
-          for z in *.zip; do
-            if [[ "$z" == "Here-debs.zip" ]]; then continue; fi
-            echo "Extracting $z"
-            unzip -o "$z" -d .
+          mkdir -p "$RUNNER_TEMP/debs"
+          for scheme in rootless rootful; do
+            rm -rf .theos packages herePrefs/.theos
+            value=""
+            [ "$scheme" = "rootless" ] && value="rootless"
+            make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$value" THEOS_PLATFORM_DEB_COMPRESSION=gzip
+            cp packages/*.deb "$RUNNER_TEMP/debs/"
           done
+          ls -l "$RUNNER_TEMP/debs"
 
-      - name: Patch HerePrefsController.m
-        run: |
-          FILE=$(find . -name "HerePrefsController.m" -not -path './theos/*' -not -path './.git/*' | head -1)
-          if [ -n "$FILE" ]; then
-            echo "Patching: $FILE"
-            perl -i -pe 's/\[s setValues:values titles:values\];/[s setValues:values]; [s setTitles:values];/g' "$FILE"
-            echo "--- İlgili satırlar ---"
-            grep -n "setValues\|setTitles" "$FILE" || true
-          else
-            echo "HerePrefsController.m bulunamadı, patch atlanıyor."
-          fi
-
-      - name: Locate Makefile
-        id: locate
-        run: |
-          MF=$(find . -maxdepth 3 -name Makefile -not -path './theos/*' -not -path './.git/*' | head -1)
-          if [ -z "$MF" ]; then
-            echo "::error::Makefile bulunamadı. Kaynak dosyalar repoda yok ya da zip açılmadı."
-            exit 1
-          fi
-          echo "Bulunan Makefile: $MF"
-          if [ ! -s "$MF" ]; then
-            echo "::error::Makefile boş."
-            exit 1
-          fi
-          if ! grep -q "makefiles/common.mk" "$MF"; then
-            echo "::error::Makefile Theos include satırını içermiyor."
-            exit 1
-          fi
-          DIR=$(dirname "$MF")
-          echo "makefile_dir=$DIR" >> "$GITHUB_OUTPUT"
-
-      - name: Build rootful package
-        working-directory: ${{ steps.locate.outputs.makefile_dir }}
-        run: |
-          make clean || true
-          make package FINAL_PACKAGE=1 DEBUG=0
-
-      - name: Save rootful package
-        working-directory: ${{ steps.locate.outputs.makefile_dir }}
-        run: |
-          OUT="${{ github.workspace }}/output"
-          mkdir -p "$OUT"
-          shopt -s nullglob
-          for f in packages/*.deb; do
-            base=$(basename "$f" .deb)
-            cp "$f" "$OUT/${base}-rootful.deb"
-          done
-
-      - name: Build rootless package
-        working-directory: ${{ steps.locate.outputs.makefile_dir }}
-        run: |
-          make clean || true
-          make package FINAL_PACKAGE=1 THEOS_PACKAGE_SCHEME=rootless DEBUG=0
-
-      - name: Save rootless package
-        working-directory: ${{ steps.locate.outputs.makefile_dir }}
-        run: |
-          OUT="${{ github.workspace }}/output"
-          mkdir -p "$OUT"
-          shopt -s nullglob
-          for f in packages/*.deb; do
-            base=$(basename "$f" .deb)
-            cp "$f" "$OUT/${base}-rootless.deb"
-          done
-
-      - name: Create debs zip
-        run: |
-          OUT="${{ github.workspace }}/output"
-          ls -la "$OUT"
-          cd "$OUT"
-          zip -9 "${{ github.workspace }}/Here-debs.zip" *.deb
-          ls -la "${{ github.workspace }}/Here-debs.zip"
-
-      - name: Upload debs zip
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: Here-debs
-          path: Here-debs.zip
+          path: ${{ runner.temp }}/debs/*.deb
           if-no-files-found: error
-          retention-days: 30
